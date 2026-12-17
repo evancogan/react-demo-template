@@ -43,6 +43,10 @@ demo project starts from this repo.
 - Only work on issues labeled `ready`. If an issue isn't labeled `ready`,
   stop and say so.
 - When you write an issue, label it `proposed`, never `ready`.
+- Include an `## AI attribution` section in every issue you open, including bug
+  reports. Put the tool name after `Agent:` and the model name it reports after
+  `Model:`, each on its own line. If the tool does not expose the model, use
+  `Model: Not exposed by the tool`.
 
 ## When to stop and ask
 
