@@ -2,7 +2,7 @@ name: Issue description
 
 on:
   issues:
-    types: [opened, edited, reopened]
+    types: [opened, edited, reopened, labeled, unlabeled]
 
 permissions:
   contents: read
@@ -10,6 +10,8 @@ permissions:
 
 jobs:
   task-template:
+    # Opening and labeling an issue can both trigger the first validation comment.
+    concurrency: issue-description-${{ github.event.issue.number }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v5
@@ -21,12 +23,40 @@ jobs:
         continue-on-error: true
         env:
           ISSUE_BODY: ${{ github.event.issue.body }}
+          ISSUE_LABELS: ${{ toJSON(github.event.issue.labels.*.name) }}
+          SUBMISSION_AUTHOR: ${{ github.event.issue.user.login }}
+          ISSUE_ACTION: ${{ github.event.action }}
         run: |
           body_file="$RUNNER_TEMP/issue-body.md"
           template=.github/ISSUE_TEMPLATE/task.md
           printf '%s\n' "$ISSUE_BODY" | tr -d '\r' > "$body_file"
 
-          # Bug issues use a different template and are validated separately.
+          # Check the original author even when someone else edits or labels the issue.
+          if [[ "${SUBMISSION_AUTHOR,,}" == evancogan-agent ]]; then
+            if ! awk -F: '
+              /^##[[:space:]]/ { attribution = ($0 ~ /^## AI attribution[[:space:]]*$/); next }
+              attribution && /^(Agent|Model):/ {
+                field = $1
+                count[field]++
+                sub(/^[^:]+:[[:space:]]*/, "")
+                sub(/[[:space:]]+$/, "")
+                value = tolower($0)
+                if (value !~ /[[:alnum:]]/ || value ~ /[<>]/ ||
+                    value ~ /^(unknown|unspecified|undisclosed|unavailable|not available|n\/?a|none|null|tbd|todo)$/ ||
+                    value ~ /^(model|model name|ai model|your model|your model name|agent|agent name|tool|tool name|ai)$/ ||
+                    (field == "Agent" && value == "not exposed by the tool")) {
+                  invalid = 1
+                }
+              }
+              END { exit !(count["Agent"] == 1 && count["Model"] == 1 && !invalid) }
+            ' "$body_file"; then
+              echo "::error::Under '## AI attribution', give one Agent and one Model. If the model is unavailable, use 'Model: Not exposed by the tool'."
+              echo "result=failed" >> "$GITHUB_OUTPUT"
+              exit 1
+            fi
+          fi
+
+          # Bug reports need attribution from agents but skip the task-specific checks.
           if grep -Fxq '## Steps to reproduce' "$body_file"; then
             echo "Bug issue detected; skipping task template validation."
             echo "result=skipped" >> "$GITHUB_OUTPUT"
@@ -34,6 +64,13 @@ jobs:
           fi
 
           errors=0
+          if ! jq -e --arg action "$ISSUE_ACTION" \
+            'index("proposed") != null or ($action != "opened" and index("ready") != null)' \
+            <<< "$ISSUE_LABELS" > /dev/null; then
+            echo "::error::Open tasks with the proposed label. After review, keep either proposed or ready."
+            errors=1
+          fi
+
           previous_line=0
           for heading in '## What' '## Where' '## Done when' '## Constraints'; do
             line=$(grep -n -F -x "$heading" "$body_file" | head -n 1 | cut -d: -f1 || true)
