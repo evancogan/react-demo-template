@@ -3,6 +3,9 @@ name: Issue description
 on:
   issues:
     types: [opened, edited, reopened, labeled, unlabeled]
+  workflow_run:
+    workflows: [PR description]
+    types: [completed]
 
 permissions:
   contents: read
@@ -10,6 +13,7 @@ permissions:
 
 jobs:
   task-template:
+    if: github.event_name == 'issues'
     # Opening and labeling an issue can both trigger the first validation comment.
     concurrency: issue-description-${{ github.event.issue.number }}
     runs-on: ubuntu-26.04
@@ -164,3 +168,84 @@ jobs:
       - name: Fail if task validation failed
         if: ${{ steps.validate.outputs.result == 'failed' }}
         run: exit 1
+
+  readiness:
+    if: >-
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request') ||
+      (github.event_name == 'issues' && github.event.label.name == 'ready' &&
+       (github.event.action == 'labeled' || github.event.action == 'unlabeled'))
+    runs-on: ubuntu-26.04
+    permissions:
+      issues: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - name: Publish the issue readiness status
+        uses: actions/github-script@v8
+        with:
+          script: |
+            // This privileged job reads PR data through the API. Never check out PR code here.
+            const repo = context.repo;
+            const linkedIssue = body => {
+              const lines = (body ?? '').match(/^Closes[ \t]+(?:\S*#|https?:\/\/).*$/gm) ?? [];
+              if (lines.length !== 1) return null;
+              const match = /^Closes #([1-9]\d*)[ \t]*$/.exec(lines[0]);
+              const number = match ? Number(match[1]) : null;
+              return Number.isSafeInteger(number) ? number : null;
+            };
+
+            const run = context.payload.workflow_run;
+            const openPulls = { ...repo, state: 'open', base: 'main', per_page: 100 };
+            let pulls;
+            if (!run) {
+              pulls = (await github.paginate(github.rest.pulls.list, openPulls))
+                .filter(pr => linkedIssue(pr.body) === context.issue.number);
+            } else if (run.pull_requests?.length) {
+              pulls = run.pull_requests;
+            } else if (run.head_repository && run.head_branch) {
+              // Fork runs can omit the PR list. Match the source repository as well as the branch.
+              pulls = (await github.paginate(github.rest.pulls.list, {
+                ...openPulls, head: `${run.head_repository.owner.login}:${run.head_branch}`,
+              })).filter(pr => pr.head.repo?.id === run.head_repository.id);
+            } else {
+              throw new Error('Cannot identify the pull request for this workflow run');
+            }
+
+            for (const candidate of pulls) {
+              // The PR may have changed since the event or list request.
+              const { data: pr } = await github.rest.pulls.get({
+                ...repo, pull_number: candidate.number,
+              });
+              if (pr.state !== 'open' || pr.base.ref !== 'main') continue;
+              const number = linkedIssue(pr.body);
+              if (!run && number !== context.issue.number) continue;
+
+              const status = (state, description) => github.rest.repos.createCommitStatus({
+                ...repo, sha: pr.head.sha, context: 'issue-readiness', state, description,
+                target_url: `${context.serverUrl}/${repo.owner}/${repo.repo}/actions/runs/${context.runId}`,
+              });
+              await status('pending', 'Checking the linked issue');
+              if (number === null) {
+                await status('failure', 'Use one standalone Closes #N line for a local issue');
+                continue;
+              }
+
+              let issue;
+              try {
+                const response = await github.rest.issues.get({ ...repo, issue_number: number });
+                issue = response.data;
+              } catch (error) {
+                await status('failure', `Could not read issue #${number}`);
+                if (error.status !== 404) core.setFailed(`Could not read issue #${number}`);
+                continue;
+              }
+              if (issue.pull_request) {
+                await status('failure', `#${number} is a pull request. Link an issue instead.`);
+              } else if (issue.repository_url !== context.payload.repository.url || issue.number !== number) {
+                await status('failure', `#${number} no longer points to a local issue`);
+              } else if (!issue.labels.some(label => label.name === 'ready')) {
+                await status('failure', `Issue #${number} needs the ready label`);
+              } else {
+                await status('success', `Issue #${number} is ready`);
+              }
+            }
