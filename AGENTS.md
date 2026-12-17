@@ -21,8 +21,11 @@ demo project starts from this repo.
 
 ## Rules
 
-- Work on one issue at a time, on a branch named `issue-<number>`. Never
-  commit to `main`.
+- Work on one issue at a time. Run `git switch main` and `git pull --ff-only`
+  to update `main`. With the GitHub CLI signed in, run
+  `bash scripts/start-issue.sh <number>`. It checks that the issue is open and
+  labeled `ready` before creating and switching to `issue-<number>` from
+  `origin/main`. Never commit to `main`.
 - Only change the files listed in the issue's "Where" section.
 - Never edit or delete a test to make it pass. If a test looks wrong, stop and
   say so.
