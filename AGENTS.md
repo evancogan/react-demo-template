@@ -46,10 +46,27 @@ demo project starts from this repo.
 - Only work on issues labeled `ready`. If an issue isn't labeled `ready`,
   stop and say so.
 - When you write an issue, label it `proposed`, never `ready`.
-- Include an `## AI attribution` section in every issue you open, including bug
-  reports. Put the tool name after `Agent:` and the model name it reports after
-  `Model:`, each on its own line. If the tool does not expose the model, use
-  `Model: Not exposed by the tool`.
+- Include an `## AI attribution` section in every pull request and issue you
+  open, including bug reports. Use one `Agent:` line for the tool name and one
+  `Model:` line for the model it reports. If the tool does not expose the
+  model, use `Model: Not exposed by the tool`.
+
+## Commit attribution
+
+Credit only tools that contributed to the commit. Put a `Co-authored-by`
+trailer for each one in the last paragraph of the commit message, after a
+blank line. Use the tool's GitHub identity. For Codex, use this trailer.
+
+```
+Co-authored-by: Codex <noreply@openai.com>
+```
+
+People who used no AI can omit the PR attribution section and the trailers.
+When a PR declares an `Agent:`, the description check requires a well-formed
+trailer on every non-merge commit. It checks only the format.
+
+Before a squash merge, the person merging must check that the final message
+preserves all `Co-authored-by` trailers. CI cannot see that message.
 
 ## When to stop and ask
 

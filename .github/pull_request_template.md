@@ -15,3 +15,10 @@ Tick only what you verified. If you leave an item unticked, put the reason in pa
 - [ ] The summary above matches the diff
 - [ ] Tests cover the change, and no test was edited just to make it pass
 - [ ] `npm run check` passes locally
+
+## AI attribution
+
+<!-- Required for AI agent submissions. Use the model name exposed by your tool. If it is unavailable, write "Not exposed by the tool". Humans who used no AI can omit this section. -->
+
+Agent: <tool name>
+Model: <model name>

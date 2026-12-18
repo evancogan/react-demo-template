@@ -68,6 +68,68 @@ jobs:
 
           exit "$errors"
 
+      - name: Check AI attribution and commit trailers
+        if: ${{ !cancelled() }}
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const pr = context.payload.pull_request
+            const fields = { Agent: [], Model: [] }
+            let inSection = false
+            let fence
+            const body = (pr.body ?? '').replace(/<!--[\s\S]*?(?:-->|$)/g, '')
+            for (const line of body.split(/\r?\n/)) {
+              // Ignore examples inside fenced code blocks.
+              const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1]
+              if (fence) {
+                if (marker?.startsWith(fence) && line.trim() === marker) fence = null
+                continue
+              }
+              if (marker) {
+                fence = marker
+                continue
+              }
+              if (/^#{1,2}\s/.test(line)) inSection = line.trimEnd() === '## AI attribution'
+              const field = /^(Agent|Model):(.*)$/.exec(line)
+              if (inSection && field) fields[field[1]].push(field[2].trim())
+            }
+
+            const placeholder = /^(unknown|unspecified|undisclosed|unavailable|not available|n\/?a|none|null|tbd|todo|model|model name|ai model|your model|your model name|agent|agent name|tool|tool name|ai)$/i
+            const filled = value => /[\p{L}\p{N}]/u.test(value) && !/[<>]/.test(value) && !placeholder.test(value)
+            const isAgent = value => filled(value) && !/^not exposed by the tool$/i.test(value)
+            if (pr.user.login.toLowerCase() === 'evancogan-agent' &&
+                (fields.Agent.length !== 1 || !isAgent(fields.Agent[0]) ||
+                 fields.Model.length !== 1 || !filled(fields.Model[0]))) {
+              core.setFailed("Under '## AI attribution', give one Agent and one Model. If needed, use 'Model: Not exposed by the tool'.")
+            }
+            if (!fields.Agent.some(isAgent)) return
+
+            // GitHub's PR commits endpoint returns at most 250 commits, even with pagination.
+            const commits = await github.paginate(github.rest.pulls.listCommits, {
+              ...context.repo, pull_number: pr.number, per_page: 100
+            })
+            const complete = c => /^[0-9a-f]{40}$/.test(c?.sha) &&
+              Array.isArray(c.parents) && typeof c.commit?.message === 'string'
+            if (!commits.length || commits.length !== pr.commits || !commits.every(complete) ||
+                new Set(commits.map(c => c.sha)).size !== pr.commits ||
+                !commits.some(c => c.sha === pr.head.sha)) {
+              return core.setFailed("Could not verify the full commit list for this pull request.")
+            }
+
+            const coAuthor = /^\s*Co-authored-by\s*:/i
+            const trailer = /^Co-authored-by: [^\s<>][^<>]* <[^\s<>@]+@[^\s<>@]+>[ \t]*$/i
+            for (const { sha, parents, commit } of commits) {
+              if (parents.length > 1) continue
+              const lines = commit.message.trim().split(/\r?\n/)
+              const blank = lines.findLastIndex(line => !line.trim())
+              const last = lines.slice(blank + 1)
+              if (blank < 1 || lines.slice(0, blank).some(line => coAuthor.test(line)) ||
+                  !last.some(line => trailer.test(line)) ||
+                  !last.every(line => coAuthor.test(line) ? trailer.test(line) : /^[\w-]+: /.test(line))) {
+                core.setFailed("Commit " + sha.slice(0, 7) + " needs 'Co-authored-by: Name <email>' in a final trailer block after a blank line.")
+              }
+            }
+
       - name: Check templates only change when the issue asks
         if: ${{ !cancelled() }}
         env:
