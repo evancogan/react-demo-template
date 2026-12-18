@@ -27,6 +27,9 @@ demo project starts from this repo.
   labeled `ready` before creating and switching to `issue-<number>` from
   `origin/main`. Never commit to `main`.
 - Only change the files listed in the issue's "Where" section.
+- Change a `ready` issue's "Where" or "Done when" only when @evancogan asks.
+  On each changed item, link to the request or write "in the agent session"
+  if the request came through chat.
 - Never edit or delete a test to make it pass. If a test looks wrong, stop and
   say so.
 - Don't add, remove or upgrade packages unless the issue asks for it.
