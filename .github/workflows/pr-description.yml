@@ -2,7 +2,7 @@ name: PR description
 
 on:
   pull_request:
-    types: [opened, edited, synchronize, reopened]
+    types: [opened, edited, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read
@@ -67,6 +67,74 @@ jobs:
           fi
 
           exit "$errors"
+
+      - name: Check full-diff review
+        if: ${{ !cancelled() }}
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const pr = context.payload.pull_request
+            const incomplete = 'Cannot verify the complete PR diff. Check file access and retry.'
+            let files
+            try {
+              files = await github.paginate(github.rest.pulls.listFiles, {
+                ...context.repo, pull_number: pr.number, per_page: 100
+              })
+            } catch {
+              return core.setFailed(incomplete)
+            }
+            // Pagination can still stop at GitHub's 3,000-file limit.
+            const seen = new Set()
+            let lines = 0
+            const count = n => Number.isSafeInteger(n) && n >= 0
+            if (!Array.isArray(files) || files.length !== pr.changed_files) return core.setFailed(incomplete)
+            for (const file of files) {
+              const { filename, additions, deletions } = file ?? {}
+              if (typeof filename !== 'string' || !filename || seen.has(filename)) return core.setFailed(incomplete)
+              seen.add(filename)
+              if (filename === 'package-lock.json' || /\.(md|markdown)$/i.test(filename)) continue
+              if (!count(additions) || !count(deletions)) return core.setFailed(incomplete)
+              lines += additions + deletions
+            }
+            if (lines <= 100) return
+
+            const item = 'I ran a dedicated code review on the full diff and reported the results above'
+            const tools = [], findings = [], boxes = []
+            let section, fence
+            const body = (pr.body ?? '').replace(/<!--[\s\S]*?(?:-->|$)/g, '')
+            for (const raw of body.split(/\r?\n/)) {
+              const line = raw.trimEnd()
+              const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1]
+              if (fence) {
+                if (marker?.startsWith(fence) && line.trim() === marker) fence = null
+                continue
+              }
+              if (marker) {
+                fence = marker
+                continue
+              }
+              if (/^#{1,2}\s/.test(line)) section = line
+              const field = /^Review (tool|findings):\s*(.*)$/.exec(line)
+              const box = /^- \[([ xX])\] I ran a dedicated code review\b/.exec(line)
+              if ((field && section !== '## What changed') || (box && section !== '## Review checklist')) {
+                return core.setFailed('Put the review report under What changed and the review item under Review checklist.')
+              }
+              if (box) boxes.push(box[1] !== ' ' && line.slice(6) === item)
+              if (field?.[1] === 'tool') tools.push(field[2])
+              if (field?.[1] === 'findings') findings.push(field[2])
+            }
+
+            const filled = value => /[\p{L}\p{N}]/u.test(value) && !/<[^>]+>/.test(value) &&
+              !/^(none|n\/?a|tbd|todo|unknown|pending|hosted review pending|skipped|not run|not applicable|tool|tool name|tool or command|finding|fix or reason)$/i.test(value)
+            const validFinding = value => {
+              const parts = value.split(/\s+->\s+/)
+              return parts.length === 2 && parts.every(filled)
+            }
+            const none = findings.length === 1 && /^none$/i.test(findings[0])
+            if (boxes.length !== 1 || !boxes[0] || tools.length !== 1 || !filled(tools[0]) ||
+                !findings.length || !(none || findings.every(validFinding))) {
+              core.setFailed(lines + ' counted lines. Complete the full-diff review even on drafts, tick the review item and report Review tool: and Review findings: (none or finding -> fix or reason).')
+            }
 
       - name: Check AI attribution and commit trailers
         if: ${{ !cancelled() }}
