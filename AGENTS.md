@@ -41,6 +41,19 @@ demo project starts from this repo.
 - In the pull request's description, fill in every section and follow the
   checklist rule. Say plainly what you didn't finish or couldn't verify.
 - When the change is done, commit it, push the branch and open a pull request.
+- Count additions plus deletions across the full PR, excluding Markdown
+  and the root `package-lock.json`. At 100 lines or fewer, you can leave the
+  dedicated review item unchecked with a reason. At 101 or more, run a
+  dedicated full-diff review before opening the PR. Reading your own diff
+  alone does not qualify. Under "What changed", name the review tool and
+  report each finding with its fix or reason for deferral, or report none.
+- If local review fails or the reviewer needs a PR URL, open a draft with
+  the review item unchecked and append `(hosted review pending)`. Request a
+  hosted full-diff review and repeat after every push. CI fails while the
+  required review is pending, even on drafts. Before marking ready, link
+  the completed result for the current head commit under "What changed",
+  finish the report and tick the item. The human reviewer verifies the
+  link and commit and gives final approval.
 - Never force-push. If a push is rejected, stop and say so.
 - Never merge a pull request. A human merges after review.
 - Only work on issues labeled `ready`. If an issue isn't labeled `ready`,
